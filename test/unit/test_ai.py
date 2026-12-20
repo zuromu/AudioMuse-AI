@@ -779,6 +779,54 @@ class TestGetOpenAICompatiblePlaylistName:
         assert 'temperature' in second_call_data
         assert second_call_data.get('max_tokens') == 8000
 
+    @patch('tasks.ai.providers.openai.os.environ.get')
+    @patch('tasks.ai.providers.openai.requests.post')
+    @patch('tasks.ai.providers.openai.time.sleep')
+    def test_reasoning_effort_dropped_when_reasoning_cannot_be_disabled(
+        self, mock_sleep, mock_post, mock_env
+    ):
+        mock_env.side_effect = (
+            lambda key, default=None: "0" if key == "OPENAI_API_CALL_DELAY_SECONDS" else default
+        )
+
+        mock_response_400 = Mock()
+        mock_response_400.status_code = 400
+        mock_response_400.json.return_value = {
+            'error': {
+                'message': 'Reasoning is mandatory for this endpoint and cannot be disabled.',
+                'code': 400,
+                'metadata': {'provider_name': None},
+            }
+        }
+        mock_response_400.raise_for_status.side_effect = requests.exceptions.HTTPError(
+            response=mock_response_400
+        )
+
+        mock_response_success = Mock()
+        mock_response_success.status_code = 200
+        mock_response_success.raise_for_status = Mock()
+        mock_response_success.iter_lines.return_value = [
+            b'data: {"choices":[{"delta":{"content":"OK Playlist"}}]}\n',
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n',
+        ]
+
+        mock_post.side_effect = [mock_response_400, mock_response_success]
+
+        result = get_openai_compatible_playlist_name(
+            server_url="https://openrouter.ai/api/v1/chat/completions",
+            model_name="openrouter/auto",
+            full_prompt="test",
+            api_key="test-key",
+        )
+
+        assert result == "OK Playlist"
+        assert mock_post.call_count == 2
+        first_call_data = json.loads(mock_post.call_args_list[0][1]['data'])
+        assert first_call_data.get('reasoning_effort') == 'none'
+        second_call_data = json.loads(mock_post.call_args_list[1][1]['data'])
+        assert 'reasoning_effort' not in second_call_data
+        assert ai_openai._MODELS_REJECTING_REASONING == {"openrouter/auto"}
+
 
 _TOOL_REPLY = {'choices': [{'message': {'tool_calls': [
     {'type': 'function', 'function': {'name': 'search_database', 'arguments': '{}'}}]}}]}

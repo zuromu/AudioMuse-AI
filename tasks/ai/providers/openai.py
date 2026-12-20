@@ -249,8 +249,16 @@ def generate_text(
                     error_code = error_obj.get("code", "") or ""
                     error_param = error_obj.get("param", "") or ""
                     error_message = (error_obj.get("message", "") or "").lower()
+                    # Some endpoints cannot turn reasoning off at all and answer a
+                    # reasoning_effort of "none" with "Reasoning is mandatory ... cannot
+                    # be disabled": dropping the parameter lets them use their default.
+                    reasoning_cannot_be_disabled = "reasoning" in error_message and (
+                        "mandatory" in error_message or "cannot be disabled" in error_message
+                    )
                     if "reasoning_effort" in payload and (
-                        error_param == "reasoning_effort" or "reasoning_effort" in error_message
+                        error_param == "reasoning_effort"
+                        or "reasoning_effort" in error_message
+                        or reasoning_cannot_be_disabled
                     ):
                         logger.info("reasoning_effort rejected (400); retrying without it")
                         payload.pop("reasoning_effort", None)
